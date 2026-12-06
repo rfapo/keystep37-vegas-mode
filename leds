@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start/stop controller for the KeyStep 37 LED animations.
 #
-#   ./leds start [extra args]   run self-test, then start detached in background
+#   ./leds start [extra args]   run self-test, then animate now (detached)
+#   ./leds watch [extra args]   screensaver: animate only when keyboard is idle
 #   ./leds stop                 stop cleanly (LEDs are turned off on exit)
 #   ./leds status               show whether it is running
 #   ./leds test                 run the pre-flight self-test only
@@ -9,8 +10,9 @@
 #   ./leds logs                 show the last log lines
 #
 # Examples:
-#   ./leds start
 #   ./leds start --mode wave --speed 2
+#   ./leds watch                          # animate after 5 min idle (default)
+#   ./leds watch --idle-timeout 60        # animate after 1 min idle
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -24,27 +26,37 @@ running() {
     [[ -f $PID_FILE ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
 }
 
+launch() {
+    local banner=$1
+    shift
+    if running; then
+        echo "Already running (PID $(cat "$PID_FILE")). Use './leds stop' first."
+        exit 1
+    fi
+    echo "Running pre-flight self-test..."
+    "$PY" keystep_leds.py --selftest
+    echo
+    echo "$banner"
+    nohup "$PY" keystep_leds.py "$@" >> logs/nohup.out 2>&1 &
+    echo $! > "$PID_FILE"
+    sleep 1
+    if running; then
+        echo "Running (PID $(cat "$PID_FILE")). Stop with './leds stop'. Logs: $LOG_FILE"
+    else
+        rm -f "$PID_FILE"
+        echo "Failed to start — check $LOG_FILE and logs/nohup.out"
+        exit 1
+    fi
+}
+
 case "${1:-help}" in
     start)
         shift || true
-        if running; then
-            echo "Already running (PID $(cat "$PID_FILE")). Use './leds stop' first."
-            exit 1
-        fi
-        echo "Running pre-flight self-test..."
-        "$PY" keystep_leds.py --selftest
-        echo
-        echo "Starting animation in the background..."
-        nohup "$PY" keystep_leds.py "$@" >> logs/nohup.out 2>&1 &
-        echo $! > "$PID_FILE"
-        sleep 1
-        if running; then
-            echo "Running (PID $(cat "$PID_FILE")). Stop with './leds stop'. Logs: $LOG_FILE"
-        else
-            rm -f "$PID_FILE"
-            echo "Failed to start — check $LOG_FILE and logs/nohup.out"
-            exit 1
-        fi
+        launch "Starting animation in the background..." "$@"
+        ;;
+    watch)
+        shift || true
+        launch "Starting idle watcher in the background..." --watch "$@"
         ;;
     stop)
         if ! [[ -f $PID_FILE ]]; then

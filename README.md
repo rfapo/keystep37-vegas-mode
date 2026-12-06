@@ -28,7 +28,8 @@ python3 -m venv .venv
 ## Usage
 
 ```bash
-./leds start                     # self-test, then start in the background
+./leds start                     # self-test, then animate now (background)
+./leds watch                     # screensaver: animate only when idle (see below)
 ./leds stop                      # stop cleanly (LEDs turned off)
 ./leds status                    # running? + last log lines
 ./leds test                      # pre-flight self-test only
@@ -37,6 +38,37 @@ python3 -m venv .venv
 
 ./leds start --mode wave --speed 2   # extra args go to the animator
 ```
+
+### Idle auto-start (screensaver mode)
+
+`./leds watch` turns the animation into a true screensaver: it monitors the
+keyboard's MIDI output and only starts animating after `--idle-timeout`
+seconds (default: 300 = 5 minutes) with no activity. The instant you touch
+anything — a key, knob, strip, or the sequencer starts — the animation stops
+and the LEDs clear, usually within ~50 ms. MIDI clock and active-sensing
+messages are ignored, so a running clock won't keep it awake forever.
+
+```bash
+./leds watch                     # animate after 5 min idle
+./leds watch --idle-timeout 60   # animate after 1 min idle
+./leds watch --mode wave         # watch with a specific effect
+./leds watch --channel 12        # recommended: your keyboard's channel only
+```
+
+Robustness features built into watch mode (all were needed in practice):
+
+- **Echo cancellation.** In some states the KeyStep echoes messages received
+  on its channel straight back out over USB. The watcher remembers every
+  message the animation sends and discards exact matches arriving within 3 s,
+  so it never mistakes its own echo for playing. Real keypresses differ (your
+  velocity varies) and still stop the animation instantly.
+- **Channel learning.** If left on the default `--channel all`, the watcher
+  learns your keyboard's channel from the first note you play and animates on
+  that channel only — 16× less MIDI traffic. Passing `--channel N` up front is
+  even better.
+- **Health pings.** While animating, the watcher sends a standard MIDI
+  Identity Request every 30 s. If the keyboard stops answering, the watcher
+  logs it, stops cleanly and exits with code 2 (see troubleshooting below).
 
 macOS: double-clicking `leds.command` in Finder runs the animation in the
 foreground (Ctrl+C or closing the window stops it and turns the LEDs off).
@@ -59,10 +91,23 @@ foreground (Ctrl+C or closing the window stops it and turns the LEDs off).
 --channel all|1-16 MIDI channel (default: all)
 --velocity 1-127   note velocity (default: 100)
 --low / --high     note range (default: 48-84)
---duration N       stop after N seconds
+--duration N       stop after N seconds (direct mode only)
+--idle-timeout N   seconds of inactivity before watch mode animates (default: 300)
 --port NAME        substring of the MIDI port name (default: KeyStep)
 --verbose          verbose console output
 ```
+
+## Troubleshooting: LEDs stop responding entirely
+
+The KeyStep 37's USB MIDI engine can wedge: it silently accepts incoming
+messages but lights nothing, and stops transmitting keypresses. We hit this
+once during development (heavy traffic on all 16 channels combined with
+physical playing). Symptoms and fix:
+
+- `./leds test` fails at **health ping** ("no reply in 2s").
+- Fix: **unplug and replug the keyboard's USB cable**, then start again.
+- The watcher detects this state on its own (missed health pings), turns
+  everything off, logs the diagnosis and exits — check `./leds logs`.
 
 ## Self-test and logs
 
