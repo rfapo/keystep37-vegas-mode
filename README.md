@@ -97,6 +97,22 @@ foreground (Ctrl+C or closing the window stops it and turns the LEDs off).
 --verbose          verbose console output
 ```
 
+### Login autostart (macOS)
+
+```bash
+./leds autostart-on --channel 12   # install + start now (args go to the watcher)
+./leds autostart-off               # remove
+```
+
+`autostart-on` writes a launchd agent (`~/Library/LaunchAgents/com.keystep37.vegas.plist`)
+that starts the idle watcher at every login, restarts it if it crashes or
+detects a wedged keyboard (so a USB replug heals it automatically), and waits
+patiently when the keyboard isn't connected yet. On startup the watcher also
+clears any LEDs a crashed instance may have left lit.
+
+While the autostart is active, `./leds stop` pauses it until next login (or
+`./leds autostart-on` again), and `./leds status` shows which flavor is running.
+
 ## Troubleshooting: LEDs stop responding entirely
 
 The KeyStep 37's USB MIDI engine can wedge: it silently accepts incoming

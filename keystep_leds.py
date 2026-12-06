@@ -376,11 +376,21 @@ def watch(args, log):
     instant any activity arrives, the animation stops and the LEDs clear.
     MIDI clock and active-sensing do not count as activity.
     """
-    out_name = find_port(args.port, log)
-    in_name = find_input_port(args.port)
-    if not in_name:
-        log.error("No MIDI input port matching '%s' — cannot watch for activity.", args.port)
-        return 1
+    # wait for the device — at login (launchd) the USB port may not be
+    # enumerated yet, and the keyboard may be plugged in later
+    waited = False
+    while True:
+        outs = [p for p in mido.get_output_names() if args.port.lower() in p.lower()]
+        in_name = find_input_port(args.port)
+        if outs and in_name:
+            out_name = outs[0]
+            if waited:
+                log.info("Device found: %s", out_name)
+            break
+        if not waited:
+            log.info("Waiting for a MIDI device matching '%s' to appear...", args.port)
+            waited = True
+        time.sleep(5)
     dt = 0.04 / max(args.speed, 0.1)
 
     PING_INTERVAL = 30   # seconds between health pings while animating
@@ -417,6 +427,12 @@ def watch(args, log):
             stop_event.set()
 
         install_signal_handlers(handle_signal)
+
+        # clear any LEDs left lit by a previous instance that crashed mid-animation
+        sweeper = LedAnimator(out, args.low, args.high, channels, args.velocity,
+                              send_lock=send_lock, echo_canceller=echo)
+        sweeper.lit = set(sweeper.notes)
+        sweeper.all_off()
 
         log.info("Idle watcher started: port='%s' idle-timeout=%ds mode=%s "
                  "channels=%s pid=%d",

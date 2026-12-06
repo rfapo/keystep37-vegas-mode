@@ -3,32 +3,67 @@
 #
 #   ./leds start [extra args]   run self-test, then animate now (detached)
 #   ./leds watch [extra args]   screensaver: animate only when keyboard is idle
-#   ./leds stop                 stop cleanly (LEDs are turned off on exit)
-#   ./leds status               show whether it is running
+#   ./leds stop                 stop cleanly (LEDs off); pauses autostart too
+#   ./leds status               show whether it is running (manual or autostart)
+#   ./leds autostart-on [args]  install + start the login autostart (launchd)
+#   ./leds autostart-off        remove the login autostart
 #   ./leds test                 run the pre-flight self-test only
 #   ./leds detect               detect the keyboard's MIDI channel
 #   ./leds logs                 show the last log lines
 #
 # Examples:
 #   ./leds start --mode wave --speed 2
-#   ./leds watch                          # animate after 5 min idle (default)
 #   ./leds watch --idle-timeout 60        # animate after 1 min idle
+#   ./leds autostart-on --channel 12      # screensaver at every login
 
 set -euo pipefail
 cd "$(dirname "$0")"
 
-PY=.venv/bin/python
+PY="$PWD/.venv/bin/python"
 PID_FILE=logs/leds.pid
 LOG_FILE=logs/keystep_leds.log
+PLIST_LABEL=com.keystep37.vegas
+PLIST_PATH="$HOME/Library/LaunchAgents/$PLIST_LABEL.plist"
 mkdir -p logs
 
 running() {
     [[ -f $PID_FILE ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
 }
 
+autostart_loaded() {
+    launchctl print "gui/$(id -u)/$PLIST_LABEL" >/dev/null 2>&1
+}
+
+stop_pidfile() {
+    if ! [[ -f $PID_FILE ]]; then
+        return 0
+    fi
+    local PID
+    PID=$(cat "$PID_FILE")
+    if kill -0 "$PID" 2>/dev/null; then
+        kill -TERM "$PID"
+        for _ in $(seq 1 25); do
+            kill -0 "$PID" 2>/dev/null || break
+            sleep 0.2
+        done
+        if kill -0 "$PID" 2>/dev/null; then
+            echo "Did not exit cleanly, forcing (LEDs may stay lit — power-cycle clears them)."
+            kill -9 "$PID"
+        else
+            echo "Stopped cleanly, LEDs off."
+        fi
+    fi
+    rm -f "$PID_FILE"
+}
+
 launch() {
     local banner=$1
     shift
+    if autostart_loaded; then
+        echo "The login autostart is active — it already runs the watcher."
+        echo "Use './leds autostart-off' first if you want a manual instance."
+        exit 1
+    fi
     if running; then
         echo "Already running (PID $(cat "$PID_FILE")). Use './leds stop' first."
         exit 1
@@ -49,6 +84,43 @@ launch() {
     fi
 }
 
+write_plist() {
+    # remaining args become extra ProgramArguments after --watch
+    {
+        cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>$PLIST_LABEL</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>$PY</string>
+        <string>$PWD/keystep_leds.py</string>
+        <string>--watch</string>
+EOF
+        local a
+        for a in "$@"; do
+            printf '        <string>%s</string>\n' "$a"
+        done
+        cat <<EOF
+    </array>
+    <key>WorkingDirectory</key><string>$PWD</string>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key><false/>
+    </dict>
+    <key>ThrottleInterval</key><integer>15</integer>
+    <key>ProcessType</key><string>Background</string>
+    <key>StandardOutPath</key><string>$PWD/logs/launchd.log</string>
+    <key>StandardErrorPath</key><string>$PWD/logs/launchd.log</string>
+</dict>
+</plist>
+EOF
+    } > "$PLIST_PATH"
+}
+
 case "${1:-help}" in
     start)
         shift || true
@@ -59,35 +131,53 @@ case "${1:-help}" in
         launch "Starting idle watcher in the background..." --watch "$@"
         ;;
     stop)
-        if ! [[ -f $PID_FILE ]]; then
-            echo "Not running (no PID file)."
-            exit 0
+        stop_pidfile
+        if autostart_loaded; then
+            launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2>/dev/null || true
+            echo "Autostart instance stopped. It returns at next login;"
+            echo "run './leds autostart-on' to restart it now, or './leds autostart-off' to remove it."
+        elif ! [[ -f $PID_FILE ]]; then
+            echo "Not running."
         fi
-        PID=$(cat "$PID_FILE")
-        if kill -0 "$PID" 2>/dev/null; then
-            kill -TERM "$PID"
-            for _ in $(seq 1 25); do
-                kill -0 "$PID" 2>/dev/null || break
-                sleep 0.2
-            done
-            if kill -0 "$PID" 2>/dev/null; then
-                echo "Did not exit cleanly, forcing (LEDs may stay lit — power-cycle clears them)."
-                kill -9 "$PID"
-            else
-                echo "Stopped cleanly, LEDs off."
-            fi
-        else
-            echo "Not running (stale PID file)."
-        fi
-        rm -f "$PID_FILE"
         ;;
     status)
         if running; then
-            echo "Running (PID $(cat "$PID_FILE"))."
+            echo "Manual instance running (PID $(cat "$PID_FILE"))."
+        elif autostart_loaded; then
+            PID=$(launchctl print "gui/$(id -u)/$PLIST_LABEL" 2>/dev/null | awk '/^\tpid = /{print $3}')
+            echo "Autostart (launchd) active${PID:+ — watcher PID $PID}."
         else
             echo "Not running."
         fi
+        if [[ -f $PLIST_PATH ]]; then
+            echo "Login autostart installed: $PLIST_PATH"
+        else
+            echo "Login autostart not installed."
+        fi
         [[ -f $LOG_FILE ]] && { echo "--- last log lines ---"; tail -n 5 "$LOG_FILE"; }
+        ;;
+    autostart-on)
+        shift || true
+        echo "Running pre-flight self-test..."
+        "$PY" keystep_leds.py --selftest
+        echo
+        stop_pidfile
+        launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2>/dev/null || true
+        write_plist "$@"
+        launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
+        sleep 1
+        if autostart_loaded; then
+            echo "Login autostart installed and running ($PLIST_PATH)."
+            echo "It starts at every login, restarts after crashes, and waits for the keyboard."
+        else
+            echo "Failed to load the launchd job — check logs/launchd.log"
+            exit 1
+        fi
+        ;;
+    autostart-off)
+        launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2>/dev/null || true
+        rm -f "$PLIST_PATH"
+        echo "Login autostart removed."
         ;;
     test)
         exec "$PY" keystep_leds.py --selftest

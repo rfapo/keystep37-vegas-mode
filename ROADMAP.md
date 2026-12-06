@@ -71,6 +71,8 @@ unless new research surfaces.
 - ~~**Idle auto-start**~~ — **done**: `./leds watch` animates only after
   `--idle-timeout` seconds of inactivity and stops the instant any key, knob,
   strip or sequencer activity arrives (MIDI clock / active-sensing ignored).
-- **Login autostart:** a macOS `launchd` agent / Linux systemd unit wrapping
-  `./leds watch`.
+- ~~**Login autostart (macOS)**~~ — **done**: `./leds autostart-on` installs a
+  launchd agent that runs the watcher at login, restarts it after crashes or a
+  wedged-keyboard exit, and waits for the device to appear. A Linux systemd
+  unit would be the equivalent contribution for Linux users.
 - More animations (bouncing balls, binary clock, audio-reactive VU meter).
