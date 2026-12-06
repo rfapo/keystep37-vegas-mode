@@ -164,7 +164,12 @@ case "${1:-help}" in
         stop_pidfile
         launchctl bootout "gui/$(id -u)/$PLIST_LABEL" 2>/dev/null || true
         write_plist "$@"
-        launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
+        # right after a bootout the old job can linger in a removing state and
+        # an immediate bootstrap fails with "Input/output error" — retry a few times
+        for _ in 1 2 3 4 5; do
+            launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH" 2>/dev/null && break
+            sleep 2
+        done
         sleep 1
         if autostart_loaded; then
             echo "Login autostart installed and running ($PLIST_PATH)."
