@@ -68,9 +68,9 @@ unless new research surfaces.
 
 ## 3. Quality-of-life ideas
 
-- **Idle auto-start:** watch the keyboard's MIDI input; if no key is pressed for
-  N minutes, start the animation automatically, and stop it the instant a key is
-  played (true screensaver behavior).
+- ~~**Idle auto-start**~~ — **done**: `./leds watch` animates only after
+  `--idle-timeout` seconds of inactivity and stops the instant any key, knob,
+  strip or sequencer activity arrives (MIDI clock / active-sensing ignored).
 - **Login autostart:** a macOS `launchd` agent / Linux systemd unit wrapping
-  `./leds start`.
+  `./leds watch`.
 - More animations (bouncing balls, binary clock, audio-reactive VU meter).
