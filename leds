@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Start/stop controller for the KeyStep 37 LED animations.
+#
+#   ./leds start [extra args]   run self-test, then start detached in background
+#   ./leds stop                 stop cleanly (LEDs are turned off on exit)
+#   ./leds status               show whether it is running
+#   ./leds test                 run the pre-flight self-test only
+#   ./leds detect               detect the keyboard's MIDI channel
+#   ./leds logs                 show the last log lines
+#
+# Examples:
+#   ./leds start
+#   ./leds start --mode wave --speed 2
+
+set -euo pipefail
+cd "$(dirname "$0")"
+
+PY=.venv/bin/python
+PID_FILE=logs/leds.pid
+LOG_FILE=logs/keystep_leds.log
+mkdir -p logs
+
+running() {
+    [[ -f $PID_FILE ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+case "${1:-help}" in
+    start)
+        shift || true
+        if running; then
+            echo "Already running (PID $(cat "$PID_FILE")). Use './leds stop' first."
+            exit 1
+        fi
+        echo "Running pre-flight self-test..."
+        "$PY" keystep_leds.py --selftest
+        echo
+        echo "Starting animation in the background..."
+        nohup "$PY" keystep_leds.py "$@" >> logs/nohup.out 2>&1 &
+        echo $! > "$PID_FILE"
+        sleep 1
+        if running; then
+            echo "Running (PID $(cat "$PID_FILE")). Stop with './leds stop'. Logs: $LOG_FILE"
+        else
+            rm -f "$PID_FILE"
+            echo "Failed to start — check $LOG_FILE and logs/nohup.out"
+            exit 1
+        fi
+        ;;
+    stop)
+        if ! [[ -f $PID_FILE ]]; then
+            echo "Not running (no PID file)."
+            exit 0
+        fi
+        PID=$(cat "$PID_FILE")
+        if kill -0 "$PID" 2>/dev/null; then
+            kill -TERM "$PID"
+            for _ in $(seq 1 25); do
+                kill -0 "$PID" 2>/dev/null || break
+                sleep 0.2
+            done
+            if kill -0 "$PID" 2>/dev/null; then
+                echo "Did not exit cleanly, forcing (LEDs may stay lit — power-cycle clears them)."
+                kill -9 "$PID"
+            else
+                echo "Stopped cleanly, LEDs off."
+            fi
+        else
+            echo "Not running (stale PID file)."
+        fi
+        rm -f "$PID_FILE"
+        ;;
+    status)
+        if running; then
+            echo "Running (PID $(cat "$PID_FILE"))."
+        else
+            echo "Not running."
+        fi
+        [[ -f $LOG_FILE ]] && { echo "--- last log lines ---"; tail -n 5 "$LOG_FILE"; }
+        ;;
+    test)
+        exec "$PY" keystep_leds.py --selftest
+        ;;
+    detect)
+        exec "$PY" keystep_leds.py --detect-channel
+        ;;
+    logs)
+        exec tail -n 40 "$LOG_FILE"
+        ;;
+    *)
+        grep '^#' "$0" | sed 's/^# \{0,1\}//' | tail -n +2
+        ;;
+esac
