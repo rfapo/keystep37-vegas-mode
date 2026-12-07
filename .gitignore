@@ -4,3 +4,4 @@ __pycache__/
 *.pid
 nohup.out
 .DS_Store
+.claude/
