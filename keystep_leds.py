@@ -26,6 +26,7 @@ import logging.handlers
 import os
 import random
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -396,6 +397,7 @@ def watch(args, log):
     PING_INTERVAL = 30   # seconds between health pings while animating
     PING_REPLY_WINDOW = 5
     PING_MAX_MISSES = 2
+    RECOVERY_COOLDOWN = 600  # at most one MIDI-server restart per 10 minutes
 
     with mido.open_output(out_name) as out, mido.open_input(in_name) as inp:
         stop_event = threading.Event()
@@ -498,9 +500,8 @@ def watch(args, log):
                         log.warning("Health ping unanswered (%d/%d).",
                                     ping_misses, PING_MAX_MISSES)
                         if ping_misses >= PING_MAX_MISSES:
-                            log.error("Keyboard stopped answering health pings — its "
-                                      "MIDI engine looks wedged. Stopping. Unplug and "
-                                      "replug the USB cable, then run './leds watch' again.")
+                            log.error("Keyboard stopped answering health pings — the "
+                                      "MIDI path looks wedged. Stopping this session.")
                             wedged = True
                             break
                     elif ping_sent_at is None and now >= next_ping:
@@ -515,7 +516,30 @@ def watch(args, log):
             if thread is not None:
                 thread.join(timeout=3)
             log.info("Watcher stopped.")
-    return 2 if wedged else 0
+
+    if wedged:
+        # A wedge right after the Mac wakes from sleep is usually CoreMIDI's
+        # fault, not the keyboard's, and restarting the macOS MIDI server fixes
+        # it. Exit afterwards so launchd respawns us with a fresh connection.
+        # The marker file keeps this to one attempt per RECOVERY_COOLDOWN, so a
+        # truly stuck keyboard doesn't cause an endless MIDI-server kill loop.
+        marker = os.path.join(LOG_DIR, "last_midiserver_restart")
+        try:
+            last_recovery = os.path.getmtime(marker)
+        except OSError:
+            last_recovery = 0.0
+        if time.time() - last_recovery >= RECOVERY_COOLDOWN:
+            log.warning("Attempting software recovery: restarting the macOS MIDI "
+                        "server and reconnecting fresh...")
+            subprocess.run(["killall", "MIDIServer"], capture_output=True)
+            with open(marker, "w") as fh:
+                fh.write(str(time.time()))
+            return 3  # unsuccessful exit -> launchd restarts us in ~15s
+        log.error("Wedge persists after a recent MIDI-server restart — the keyboard "
+                  "itself is likely stuck. Unplug and replug its USB cable "
+                  "(the watcher keeps retrying and will recover on its own).")
+        return 2
+    return 0
 
 
 def run_animation(args, log):

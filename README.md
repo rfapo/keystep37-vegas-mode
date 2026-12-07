@@ -115,15 +115,23 @@ While the autostart is active, `./leds stop` pauses it until next login (or
 
 ## Troubleshooting: LEDs stop responding entirely
 
-The KeyStep 37's USB MIDI engine can wedge: it silently accepts incoming
-messages but lights nothing, and stops transmitting keypresses. We hit this
-once during development (heavy traffic on all 16 channels combined with
-physical playing). Symptoms and fix:
+The MIDI path can wedge: the device (or macOS) silently accepts outgoing
+messages but lights nothing and answers nothing. Two causes seen in practice:
 
-- `./leds test` fails at **health ping** ("no reply in 2s").
-- Fix: **unplug and replug the keyboard's USB cable**, then start again.
-- The watcher detects this state on its own (missed health pings), turns
-  everything off, logs the diagnosis and exits — check `./leds logs`.
+1. **macOS sleep/wake** (the common one): after the Mac wakes, CoreMIDI's
+   connection to the keyboard comes back dead. **The watcher heals this by
+   itself**: on missed health pings it restarts the macOS MIDI server
+   (`killall MIDIServer`) and exits, and launchd respawns it with a fresh
+   connection ~15s later. Verified working — no human needed.
+2. **The keyboard's own MIDI engine wedges** (rare; seen once under heavy
+   16-channel traffic). If the wedge persists right after a MIDI-server
+   restart, the watcher logs that a **USB replug** is needed and keeps
+   retrying (one recovery attempt per 10 min) — the moment you replug,
+   everything comes back on its own.
+
+Diagnosis by hand: `./leds test` failing at **health ping** ("no reply in
+2s") means the path is wedged right now; `./leds logs` shows which stage the
+watcher is at.
 
 ## Self-test and logs
 
