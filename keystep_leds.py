@@ -538,6 +538,16 @@ def watch(args, log):
         log.error("Wedge persists after a recent MIDI-server restart — the keyboard "
                   "itself is likely stuck. Unplug and replug its USB cable "
                   "(the watcher keeps retrying and will recover on its own).")
+        # the one case that needs a human: tell them via a macOS notification
+        try:
+            subprocess.run(
+                ["osascript", "-e",
+                 'display notification "O MIDI do KeyStep 37 travou. Desconecte e '
+                 'reconecte o cabo USB — o resto se resolve sozinho." '
+                 'with title "KeyStep 37 Vegas Mode"'],
+                capture_output=True, timeout=10)
+        except Exception:
+            pass
         return 2
     return 0
 
